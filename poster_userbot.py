@@ -1,3 +1,4 @@
+from telethon.sessions import StringSession
 import asyncio
 import json
 import os
@@ -11,7 +12,7 @@ load_dotenv()
 
 API_ID = int(os.getenv("TG_API_ID", "0"))
 API_HASH = os.getenv("TG_API_HASH", "")
-SESSION_NAME = os.getenv("TG_SESSION_NAME", "hr_sender_session")
+SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 
 CHATS_FILE = "chats.json"
 LABELS_FILE = "chat_labels.json"
@@ -21,7 +22,7 @@ HISTORY_FILE = "send_history.json"
 QUEUE_FILE = "command_queue.json"
 RESULT_FILE = "bot_result.json"
 
-client = TelegramClient(SESSION_NAME, API_ID, API_HASH)
+client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
 
 
 def load_json(path: str, default):
