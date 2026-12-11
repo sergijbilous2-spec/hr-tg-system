@@ -321,15 +321,12 @@ async def main_page(request: Request, msg: str = ""):
             <div><strong>{esc(pid)}</strong></div>
             <div style="color:#94a3b8;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{esc(txt or "без тексту")}</div>
           </div>
-          <form method="post" action="/post/delete" style="margin:0;">
-            <input type="hidden" name="post_id" value="{esc(pid)}">
-            <button class="btn btn-red" type="submit">✕</button>
-          </form>
+          <button class="btn btn-red" type="submit" form="delPostForm" name="post_id" value="{esc(pid)}">✕</button>
         </div>
         """)
 
     chat_cards = []
-    for c in chats:
+    for idx_c, c in enumerate(chats):
         ckey = str(c)
         cname = get_chat_name(c)
         chat_cards.append(f"""
@@ -339,13 +336,18 @@ async def main_page(request: Request, msg: str = ""):
             <div><strong>{esc(cname)}</strong></div>
             <div style="color:#94a3b8;font-size:12px;"><code>{esc(ckey)}</code></div>
           </div>
-          <form method="post" action="/chat/label" class="row" style="gap:6px;margin:0;">
-            <input type="hidden" name="chat_key" value="{esc(ckey)}">
-            <input type="text" name="label" value="{esc(cname)}" style="width:130px;padding:6px 8px;font-size:12px;">
-            <button class="btn btn-gray" type="submit">Назва</button>
-          </form>
+          <div class="row" style="gap:6px;margin:0;">
+            <input type="hidden" name="chat_key" value="{esc(ckey)}" form="labelChatForm_{idx_c}">
+            <input type="text" name="label" value="{esc(cname)}" form="labelChatForm_{idx_c}" style="width:130px;padding:6px 8px;font-size:12px;">
+            <button class="btn btn-gray" type="submit" form="labelChatForm_{idx_c}">Назва</button>
+          </div>
         </div>
         """)
+
+    label_forms_hidden = "".join(
+        f'<form id="labelChatForm_{idx_c}" method="post" action="/chat/label" style="display:none;"></form>'
+        for idx_c in range(len(chats))
+    )
 
     job_items = []
     for idx, j in enumerate(jobs):
@@ -358,10 +360,7 @@ async def main_page(request: Request, msg: str = ""):
             <span>Пости: <strong>{esc(p_names)}</strong></span> ·
             <span>Чати: <strong>{esc(c_names)}</strong></span>
           </div>
-          <form method="post" action="/schedule/delete" style="margin:0;">
-            <input type="hidden" name="idx" value="{idx}">
-            <button class="btn btn-red" type="submit">Видалити</button>
-          </form>
+          <button class="btn btn-red" type="submit" form="delJobForm" name="idx" value="{idx}">Видалити</button>
         </div>
         """)
 
@@ -371,6 +370,10 @@ async def main_page(request: Request, msg: str = ""):
     return page_html(f"""
     {notice_html}
     {status_box}
+
+    <form id="delPostForm" method="post" action="/post/delete" style="display:none;"></form>
+    <form id="delJobForm" method="post" action="/schedule/delete" style="display:none;"></form>
+    {label_forms_hidden}
 
     <div class="box">
       <h3 style="margin-top:0;">➕ Додати картинку</h3>
@@ -504,7 +507,7 @@ async def chat_sync(request: Request):
 @app.post("/send_or_schedule")
 async def send_or_schedule(
     request: Request,
-    mode: str = Form(...),
+    mode: str = Form("now"),
     time_str: str = Form("10:00"),
     posts: List[str] = Form([]),
     chats: List[str] = Form([]),
@@ -519,10 +522,11 @@ async def send_or_schedule(
         push_command("send_custom", owner_user_id=uid, extra={"chats": chats, "posts": posts})
         return RedirectResponse("/?msg=Відправку+запущено", status_code=303)
 
+    clean_time = (time_str or "10:00").strip() or "10:00"
     jobs = load_json(SCHEDULE_FILE, [])
     jobs.append({
         "owner_user_id": uid,
-        "time": time_str.strip(),
+        "time": clean_time,
         "chats": chats,
         "posts": posts,
         "enabled": True,
