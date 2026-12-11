@@ -9,23 +9,20 @@ from typing import List
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, Form, UploadFile, File
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse
 
 load_dotenv()
 
 ACCESS_PASSWORD = os.getenv("BOT_ACCESS_PASSWORD", "1234")
-SESSION_SECRET = os.getenv("WEB_SECRET", ACCESS_PASSWORD + "_hr_panel_secret")
+SESSION_SECRET = os.getenv("WEB_SECRET", ACCESS_PASSWORD + "_hr_simple_secret")
 
 CHATS_FILE = "chats.json"
 LABELS_FILE = "chat_labels.json"
 SCHEDULE_FILE = "schedule_jobs.json"
-HISTORY_FILE = "send_history.json"
-LAST_REPORT_FILE = "last_report.json"
 QUEUE_FILE = "command_queue.json"
 RESULT_FILE = "bot_result.json"
 
-app = FastAPI(title="HR Telegram Dashboard")
+app = FastAPI(title="HR Проста Панель")
 
 
 def load_json(path: str, default):
@@ -45,8 +42,7 @@ def save_json(path: str, data):
 
 
 def make_cookie_token(user_id: int) -> str:
-    raw = str(user_id).encode("utf-8")
-    sig = hmac.new(SESSION_SECRET.encode("utf-8"), raw, hashlib.sha256).hexdigest()[:24]
+    sig = hmac.new(SESSION_SECRET.encode("utf-8"), str(user_id).encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     return f"{user_id}:{sig}"
 
 
@@ -141,12 +137,11 @@ def esc(val) -> str:
 
 @app.get("/health")
 async def health():
-    return JSONResponse({"status": "ok", "time": datetime.now().isoformat()})
+    return JSONResponse({"status": "ok"})
 
 
 @app.get("/media/{user_id}/{filename}")
 async def serve_media(user_id: int, filename: str):
-    from fastapi.responses import FileResponse
     safe_name = os.path.basename(filename)
     path = os.path.join(f"images_{user_id}", safe_name)
     if os.path.exists(path):
@@ -154,162 +149,113 @@ async def serve_media(user_id: int, filename: str):
     return JSONResponse({"error": "not found"}, status_code=404)
 
 
-def layout_html(title: str, body: str, active: str = "", uid: int | None = None) -> str:
-    nav = ""
+def page_html(content: str, uid: int | None = None) -> str:
+    top = ""
     if uid is not None:
-        links = [
-            ("/", "posts", "🖼 Мої пости"),
-            ("/schedule", "schedule", "🕒 Розклад"),
-            ("/chats", "chats", "💬 Чати"),
-            ("/report", "report", "📊 Звіт і Профіль"),
-        ]
-        nav_items = "".join(
-            f'<a href="{href}" class="nav-link {"active" if active == key else ""}">{label}</a>'
-            for href, key, label in links
-        )
-        nav = f"""
-        <header class="topbar">
-            <div class="brand">HR Автопостинг</div>
-            <nav class="nav">{nav_items}</nav>
-            <div class="user-box">ID: <code>{uid}</code> · <a href="/logout" class="logout">Вийти</a></div>
-        </header>
+        top = f"""
+        <div class="bar">
+          <div><strong>HR Відправка</strong> · ID: <code>{uid}</code></div>
+          <a href="/logout" class="link-out">Вийти</a>
+        </div>
         """
     return f"""<!DOCTYPE html>
 <html lang="uk">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{esc(title)}</title>
+<title>HR Відправка</title>
 <style>
-  :root {{
-    --bg: #0f172a;
-    --card: #1e293b;
-    --card2: #263349;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --accent: #3b82f6;
-    --accent-hover: #2563eb;
-    --green: #10b981;
-    --red: #ef4444;
-    --border: #334155;
-  }}
-  * {{ box-sizing: border-box; }}
   body {{
     margin: 0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-  }}
-  .topbar {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 24px;
-    background: var(--card);
-    border-bottom: 1px solid var(--border);
-  }}
-  .brand {{ font-weight: 700; font-size: 18px; }}
-  .nav {{ display: flex; flex-wrap: wrap; gap: 8px; }}
-  .nav-link {{
-    color: var(--muted);
-    text-decoration: none;
-    padding: 8px 14px;
-    border-radius: 8px;
-    font-weight: 500;
-  }}
-  .nav-link:hover, .nav-link.active {{
-    background: var(--accent);
-    color: #fff;
-  }}
-  .user-box {{ font-size: 13px; color: var(--muted); }}
-  .logout {{ color: #fca5a5; text-decoration: none; margin-left: 6px; }}
-  .container {{ max-width: 1100px; margin: 24px auto; padding: 0 16px; }}
-  .card {{
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 18px;
-    margin-bottom: 20px;
-  }}
-  h1, h2, h3 {{ margin-top: 0; }}
-  .grid {{
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 16px;
-  }}
-  .post-card {{
-    background: var(--card2);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }}
-  .post-card img {{
-    width: 100%;
-    height: 190px;
-    object-fit: cover;
-    background: #0b1120;
-  }}
-  .post-body {{ padding: 14px; flex: 1; display: flex; flex-direction: column; gap: 10px; }}
-  input[type="text"], input[type="time"], input[type="password"], input[type="number"], textarea {{
-    width: 100%;
-    padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
     background: #0f172a;
-    color: var(--text);
+    color: #f1f5f9;
+  }}
+  .bar {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 20px;
+    background: #1e293b;
+    border-bottom: 1px solid #334155;
+  }}
+  .link-out {{ color: #94a3b8; text-decoration: none; font-size: 14px; }}
+  .wrap {{ max-width: 1080px; margin: 20px auto; padding: 0 14px; }}
+  .box {{
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }}
+  .two-col {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }}
+  @media (max-width: 760px) {{ .two-col {{ grid-template-columns: 1fr; }} }}
+  .pick-card {{
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 8px;
+    margin-bottom: 8px;
+  }}
+  .pick-card img {{
+    width: 64px;
+    height: 64px;
+    object-fit: cover;
+    border-radius: 8px;
+    flex-shrink: 0;
+  }}
+  input[type="text"], input[type="time"], input[type="password"], input[type="number"] {{
+    width: 100%;
+    box-sizing: border-box;
+    padding: 9px 11px;
+    border-radius: 8px;
+    border: 1px solid #475569;
+    background: #0f172a;
+    color: #f1f5f9;
     font-size: 14px;
   }}
-  textarea {{ min-height: 70px; resize: vertical; }}
   .btn {{
-    display: inline-block;
     border: none;
     border-radius: 8px;
-    padding: 9px 14px;
+    padding: 10px 16px;
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;
-    background: var(--accent);
     color: #fff;
-    text-decoration: none;
+    background: #3b82f6;
   }}
-  .btn:hover {{ background: var(--accent-hover); }}
-  .btn-green {{ background: var(--green); }}
-  .btn-red {{ background: var(--red); }}
-  .btn-gray {{ background: #475569; }}
+  .btn-green {{ background: #10b981; }}
+  .btn-red {{ background: #ef4444; padding: 6px 10px; font-size: 12px; }}
+  .btn-gray {{ background: #475569; padding: 6px 10px; font-size: 12px; }}
   .row {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }}
-  .split-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }}
-  @media (max-width: 720px) {{ .split-2 {{ grid-template-columns: 1fr; }} }}
-  .check-item {{
+  .notice {{
+    background: #064e3b;
+    border: 1px solid #10b981;
+    color: #d1fae5;
+    padding: 10px 14px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+  }}
+  .sched-row {{
     display: flex;
+    justify-content: space-between;
     align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
+    gap: 10px;
     background: #0f172a;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    margin-bottom: 6px;
-    cursor: pointer;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
   }}
-  .badge {{
-    display: inline-block;
-    padding: 3px 8px;
-    border-radius: 999px;
-    font-size: 12px;
-    background: #334155;
-  }}
-  .stat-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }}
-  .stat-box {{ background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 14px; }}
-  .stat-num {{ font-size: 24px; font-weight: 700; margin-top: 4px; }}
 </style>
 </head>
 <body>
-{nav}
-<div class="container">
-{body}
+{top}
+<div class="wrap">
+{content}
 </div>
 </body>
 </html>"""
@@ -317,21 +263,18 @@ def layout_html(title: str, body: str, active: str = "", uid: int | None = None)
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(err: str = ""):
-    err_html = f'<p style="color:#fca5a5;">{esc(err)}</p>' if err else ""
-    body = f"""
-    <div class="card" style="max-width:420px;margin:60px auto;">
-      <h2>🔐 Вхід у HR-панель</h2>
-      {err_html}
+    err_box = f'<p style="color:#fca5a5;">{esc(err)}</p>' if err else ""
+    return page_html(f"""
+    <div class="box" style="max-width:400px;margin:60px auto;">
+      <h2 style="margin-top:0;">Вхід</h2>
+      {err_box}
       <form method="post" action="/login">
-        <p><label>Ваш числовий Telegram ID (для власної бази постів)</label>
-        <input type="number" name="user_id" placeholder="Наприклад: 123456789" required></p>
-        <p><label>Загальний пароль доступу</label>
-        <input type="password" name="password" placeholder="Пароль" required></p>
+        <p><label>Ваш Telegram ID</label><input type="number" name="user_id" required></p>
+        <p><label>Пароль</label><input type="password" name="password" required></p>
         <button class="btn" type="submit" style="width:100%;">Увійти</button>
       </form>
     </div>
-    """
-    return layout_html("Вхід", body)
+    """)
 
 
 @app.post("/login")
@@ -352,86 +295,139 @@ async def logout():
 
 
 @app.get("/", response_class=HTMLResponse)
-async def home_posts(request: Request, msg: str = ""):
+async def main_page(request: Request, msg: str = ""):
     uid = parse_cookie_user(request)
     if uid is None:
         return RedirectResponse("/login", status_code=303)
 
-    items = load_catalog(uid)
-    notice = f'<div class="card" style="border-color:#10b981;">✅ {esc(msg)}</div>' if msg else ""
+    posts = load_catalog(uid)
+    chats = load_json(CHATS_FILE, [])
+    jobs = load_json(SCHEDULE_FILE, [])
+    res = load_json(RESULT_FILE, {})
 
-    cards = []
-    for it in items:
-        pid = it["id"]
-        txt = it.get("text") or ""
-        img_rel = it.get("image") or ""
-        fname = os.path.basename(img_rel)
-        img_url = f"/media/{uid}/{fname}" if fname else ""
-        cards.append(f"""
-        <div class="post-card">
-          {f'<img src="{esc(img_url)}" alt="post">' if img_url else ''}
-          <div class="post-body">
+    notice_html = f'<div class="notice">✅ {esc(msg)}</div>' if msg else ""
+
+    post_cards = []
+    for p in posts:
+        pid = p["id"]
+        txt = (p.get("text") or "").strip()
+        fname = os.path.basename(p.get("image") or "")
+        img_tag = f'<img src="/media/{uid}/{esc(fname)}" alt="">' if fname else ""
+        post_cards.append(f"""
+        <div class="pick-card">
+          <input type="checkbox" name="posts" value="{esc(pid)}" form="actionForm" style="transform:scale(1.25);">
+          {img_tag}
+          <div style="flex:1;min-width:0;">
             <div><strong>{esc(pid)}</strong></div>
-            <form method="post" action="/posts/update">
-              <input type="hidden" name="post_id" value="{esc(pid)}">
-              <textarea name="text" placeholder="Без тексту (лише картинка)">{esc(txt)}</textarea>
-              <div class="row" style="margin-top:8px;">
-                <button class="btn" type="submit">💾 Зберегти текст</button>
-              </div>
-            </form>
-            <div class="row">
-              <form method="post" action="/posts/send_now">
-                <input type="hidden" name="post_id" value="{esc(pid)}">
-                <button class="btn btn-green" type="submit">🚀 Надіслати зараз</button>
-              </form>
-              <form method="post" action="/posts/delete" onsubmit="return confirm('Видалити пост?');">
-                <input type="hidden" name="post_id" value="{esc(pid)}">
-                <button class="btn btn-red" type="submit">🗑 Видалити</button>
-              </form>
-            </div>
+            <div style="color:#94a3b8;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{esc(txt or "без тексту")}</div>
           </div>
+          <form method="post" action="/post/delete" style="margin:0;">
+            <input type="hidden" name="post_id" value="{esc(pid)}">
+            <button class="btn btn-red" type="submit">✕</button>
+          </form>
         </div>
         """)
 
-    grid_html = f'<div class="grid">{"".join(cards)}</div>' if cards else "<p>Постів поки немає. Додайте перший вище.</p>"
-
-    body = f"""
-    {notice}
-    <div class="card">
-      <h2>➕ Додати новий пост</h2>
-      <form method="post" action="/posts/add" enctype="multipart/form-data">
-        <div class="split-2">
-          <div>
-            <label>Назва посту (обов'язково, щоб не плутатись)</label>
-            <input type="text" name="title" placeholder="Наприклад: Менеджер з продажу" required>
+    chat_cards = []
+    for c in chats:
+        ckey = str(c)
+        cname = get_chat_name(c)
+        chat_cards.append(f"""
+        <div class="pick-card">
+          <input type="checkbox" name="chats" value="{esc(ckey)}" form="actionForm" style="transform:scale(1.25);">
+          <div style="flex:1;min-width:0;">
+            <div><strong>{esc(cname)}</strong></div>
+            <div style="color:#94a3b8;font-size:12px;"><code>{esc(ckey)}</code></div>
           </div>
-          <div>
-            <label>Картинка</label>
-            <input type="file" name="photo" accept="image/*" required>
-          </div>
+          <form method="post" action="/chat/label" class="row" style="gap:6px;margin:0;">
+            <input type="hidden" name="chat_key" value="{esc(ckey)}">
+            <input type="text" name="label" value="{esc(cname)}" style="width:130px;padding:6px 8px;font-size:12px;">
+            <button class="btn btn-gray" type="submit">Назва</button>
+          </form>
         </div>
-        <p><label>Текст посту (необов'язково — залиш порожнім, якщо потрібна лише картинка)</label>
-        <textarea name="text" placeholder="Текст вакансії або оголошення..."></textarea></p>
-        <button class="btn btn-green" type="submit">➕ Додати до моєї бази</button>
+        """)
+
+    job_items = []
+    for idx, j in enumerate(jobs):
+        c_names = ", ".join(get_chat_name(x) for x in j.get("chats", []))
+        p_names = ", ".join(j.get("posts", []))
+        job_items.append(f"""
+        <div class="sched-row">
+          <div>
+            <strong>⏰ {esc(j.get("time"))}</strong> →
+            <span>Пости: <strong>{esc(p_names)}</strong></span> ·
+            <span>Чати: <strong>{esc(c_names)}</strong></span>
+          </div>
+          <form method="post" action="/schedule/delete" style="margin:0;">
+            <input type="hidden" name="idx" value="{idx}">
+            <button class="btn btn-red" type="submit">Видалити</button>
+          </form>
+        </div>
+        """)
+
+    last_status = res.get("message", "")
+    status_box = f'<div class="box" style="font-size:14px;"><strong>Останнє сповіщення:</strong> {last_status}</div>' if last_status else ""
+
+    return page_html(f"""
+    {notice_html}
+    {status_box}
+
+    <div class="box">
+      <h3 style="margin-top:0;">➕ Додати картинку</h3>
+      <form method="post" action="/post/add" enctype="multipart/form-data" class="row">
+        <input type="text" name="title" placeholder="Назва (напр. Водій)" required style="max-width:220px;">
+        <input type="text" name="text" placeholder="Текст (необов'язково)" style="max-width:260px;">
+        <input type="file" name="photo" accept="image/*" required style="max-width:240px;">
+        <button class="btn btn-green" type="submit">Додати</button>
       </form>
     </div>
 
-    <div class="card">
-      <div class="row" style="justify-content:space-between;margin-bottom:12px;">
-        <h2 style="margin:0;">🖼 Мої пости ({len(items)})</h2>
-        <form method="post" action="/posts/clone" class="row">
-          <input type="number" name="source_uid" placeholder="ID колеги" style="width:160px;" required>
-          <button class="btn btn-gray" type="submit">📥 Підтягнути базу колеги</button>
+    <div class="box">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+        <h3 style="margin:0;">➕ Додати чат</h3>
+        <form method="post" action="/chat/sync" style="margin:0;">
+          <button class="btn btn-gray" type="submit">🔄 Підтягнути назви з Telegram</button>
         </form>
       </div>
-      {grid_html}
+      <form method="post" action="/chat/add" class="row">
+        <input type="text" name="new_chat" placeholder="ID (-100...) або @username" required style="max-width:260px;">
+        <input type="text" name="new_label" placeholder="Своя назва чату (необов'язково)" style="max-width:240px;">
+        <button class="btn" type="submit">Додати чат</button>
+      </form>
     </div>
-    """
-    return layout_html("Мої пости", body, active="posts", uid=uid)
+
+    <form id="actionForm" method="post" action="/send_or_schedule">
+      <div class="two-col">
+        <div class="box">
+          <h3 style="margin-top:0;">🖼 1. Обери картинки</h3>
+          {"".join(post_cards) if post_cards else "<p style='color:#94a3b8;'>Картинок поки немає.</p>"}
+        </div>
+        <div class="box">
+          <h3 style="margin-top:0;">💬 2. Обери чати</h3>
+          {"".join(chat_cards) if chat_cards else "<p style='color:#94a3b8;'>Чатів поки немає.</p>"}
+        </div>
+      </div>
+
+      <div class="box">
+        <h3 style="margin-top:0;">⚡ 3. Відправити одразу або поставити в розклад</h3>
+        <div class="row">
+          <button class="btn btn-green" type="submit" name="mode" value="now">🚀 Відправити зараз</button>
+          <span style="color:#94a3b8;">або за розкладом на час:</span>
+          <input type="time" name="time_str" value="10:00" style="width:140px;">
+          <button class="btn" type="submit" name="mode" value="schedule">🕒 Зберегти в розклад</button>
+        </div>
+      </div>
+    </form>
+
+    <div class="box">
+      <h3 style="margin-top:0;">🕒 Розклад</h3>
+      {"".join(job_items) if job_items else "<p style='color:#94a3b8;'>Поки порожньо.</p>"}
+    </div>
+    """, uid=uid)
 
 
-@app.post("/posts/add")
-async def add_post(
+@app.post("/post/add")
+async def post_add(
     request: Request,
     title: str = Form(...),
     text: str = Form(""),
@@ -440,176 +436,88 @@ async def add_post(
     uid = parse_cookie_user(request)
     if uid is None:
         return RedirectResponse("/login", status_code=303)
-
     items = load_catalog(uid)
     existing_ids = {x["id"] for x in items}
     post_id = make_unique_post_id(title, existing_ids)
-
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     fname = f"{safe_filename_part(post_id)}_{stamp}.jpg"
     rel_path = os.path.join(user_images_dir(uid), fname).replace("\\", "/")
-
-    content = await photo.read()
     with open(rel_path, "wb") as f:
-        f.write(content)
-
-    items.append({
-        "id": post_id,
-        "image": rel_path,
-        "text": text.strip(),
-    })
+        f.write(await photo.read())
+    items.append({"id": post_id, "image": rel_path, "text": text.strip()})
     save_catalog(uid, items)
-    return RedirectResponse("/?msg=Пост+додано", status_code=303)
+    return RedirectResponse("/?msg=Картинку+додано", status_code=303)
 
 
-@app.post("/posts/update")
-async def update_post(request: Request, post_id: str = Form(...), text: str = Form("")):
-    uid = parse_cookie_user(request)
-    if uid is None:
-        return RedirectResponse("/login", status_code=303)
-    items = load_catalog(uid)
-    for it in items:
-        if it["id"] == post_id:
-            it["text"] = text.strip()
-    save_catalog(uid, items)
-    return RedirectResponse("/?msg=Текст+оновлено", status_code=303)
-
-
-@app.post("/posts/delete")
-async def delete_post(request: Request, post_id: str = Form(...)):
+@app.post("/post/delete")
+async def post_delete(request: Request, post_id: str = Form(...)):
     uid = parse_cookie_user(request)
     if uid is None:
         return RedirectResponse("/login", status_code=303)
     items = [x for x in load_catalog(uid) if x["id"] != post_id]
     save_catalog(uid, items)
-    return RedirectResponse("/?msg=Пост+видалено", status_code=303)
+    return RedirectResponse("/?msg=Видалено", status_code=303)
 
 
-@app.post("/posts/send_now")
-async def send_post_now(request: Request, post_id: str = Form(...)):
+@app.post("/chat/add")
+async def chat_add(request: Request, new_chat: str = Form(...), new_label: str = Form("")):
     uid = parse_cookie_user(request)
     if uid is None:
         return RedirectResponse("/login", status_code=303)
     chats = load_json(CHATS_FILE, [])
-    push_command("send_custom", owner_user_id=uid, extra={"chats": chats, "posts": [post_id]})
-    return RedirectResponse("/?msg=Відправку+поставлено+в+чергу", status_code=303)
+    val = new_chat.strip()
+    parsed = int(val) if val.lstrip("-").isdigit() else val
+    if parsed not in chats:
+        chats.append(parsed)
+        save_json(CHATS_FILE, chats)
+    if new_label.strip():
+        labels = load_json(LABELS_FILE, {})
+        if not isinstance(labels, dict):
+            labels = {}
+        labels[str(parsed)] = {"title": new_label.strip(), "manual": True}
+        save_json(LABELS_FILE, labels)
+    return RedirectResponse("/?msg=Чат+додано", status_code=303)
 
 
-@app.post("/posts/clone")
-async def clone_posts(request: Request, source_uid: int = Form(...)):
+@app.post("/chat/label")
+async def chat_label(request: Request, chat_key: str = Form(...), label: str = Form(...)):
     uid = parse_cookie_user(request)
     if uid is None:
         return RedirectResponse("/login", status_code=303)
-    src_items = load_catalog(source_uid)
-    if not src_items:
-        return RedirectResponse("/?msg=У+колеги+немає+постів", status_code=303)
-
-    dst_dir = user_images_dir(uid)
-    dst_items = load_catalog(uid)
-    existing_ids = {x["id"] for x in dst_items}
-    count = 0
-    for s in src_items:
-        nid = make_unique_post_id(f"{s['id']} (від {source_uid})", existing_ids)
-        existing_ids.add(nid)
-        npath = os.path.join(dst_dir, f"{safe_filename_part(nid)}_{count}.jpg").replace("\\", "/")
-        if s.get("image") and os.path.exists(s["image"]):
-            shutil.copyfile(s["image"], npath)
-        dst_items.append({"id": nid, "image": npath, "text": s.get("text", "")})
-        count += 1
-    save_catalog(uid, dst_items)
-    return RedirectResponse(f"/?msg=Підтягнуто+постів:+{count}", status_code=303)
+    labels = load_json(LABELS_FILE, {})
+    if not isinstance(labels, dict):
+        labels = {}
+    labels[chat_key] = {"title": label.strip(), "manual": True}
+    save_json(LABELS_FILE, labels)
+    return RedirectResponse("/?msg=Назву+збережено", status_code=303)
 
 
-@app.get("/schedule", response_class=HTMLResponse)
-async def schedule_page(request: Request, msg: str = ""):
+@app.post("/chat/sync")
+async def chat_sync(request: Request):
     uid = parse_cookie_user(request)
     if uid is None:
         return RedirectResponse("/login", status_code=303)
-
-    chats = load_json(CHATS_FILE, [])
-    posts = load_catalog(uid)
-    jobs = load_json(SCHEDULE_FILE, [])
-    notice = f'<div class="card" style="border-color:#10b981;">✅ {esc(msg)}</div>' if msg else ""
-
-    chat_checks = "".join(
-        f'<label class="check-item"><input type="checkbox" name="chats" value="{esc(c)}"> 💬 <strong>{esc(get_chat_name(c))}</strong> <span class="badge">{esc(c)}</span></label>'
-        for c in chats
-    ) or "<p>Чатів поки немає.</p>"
-
-    post_checks = "".join(
-        f'<label class="check-item"><input type="checkbox" name="posts" value="{esc(p["id"])}"> 🗂 <strong>{esc(p["id"])}</strong> <span style="color:#94a3b8;font-size:12px;">({esc((p.get("text") or "без тексту")[:30])})</span></label>'
-        for p in posts
-    ) or "<p>Постів поки немає.</p>"
-
-    job_rows = []
-    for idx, j in enumerate(jobs):
-        c_names = ", ".join(get_chat_name(x) for x in j.get("chats", []))
-        p_names = ", ".join(j.get("posts", []))
-        enabled = j.get("enabled", True)
-        status_badge = "🟢 Активний" if enabled else "⏸ Пауза"
-        job_rows.append(f"""
-        <div class="card" style="background:#0f172a;margin-bottom:10px;">
-          <div class="row" style="justify-content:space-between;">
-            <div>
-              <strong style="font-size:18px;">⏰ {esc(j.get("time"))}</strong> · <span>{status_badge}</span><br>
-              <span style="color:#94a3b8;">💬 Чати:</span> <strong>{esc(c_names)}</strong><br>
-              <span style="color:#94a3b8;">🗂 Пости:</span> <strong>{esc(p_names)}</strong>
-            </div>
-            <div class="row">
-              <form method="post" action="/schedule/toggle">
-                <input type="hidden" name="idx" value="{idx}">
-                <button class="btn btn-gray" type="submit">⏯ Пауза / Старт</button>
-              </form>
-              <form method="post" action="/schedule/delete">
-                <input type="hidden" name="idx" value="{idx}">
-                <button class="btn btn-red" type="submit">🗑</button>
-              </form>
-            </div>
-          </div>
-        </div>
-        """)
-
-    body = f"""
-    {notice}
-    <div class="card">
-      <h2>🕒 Нове правило розкладу (Час → Чати → Пости)</h2>
-      <form method="post" action="/schedule/add">
-        <p style="max-width:220px;"><label>Час відправки</label>
-        <input type="time" name="time_str" value="10:00" required></p>
-        <div class="split-2">
-          <div>
-            <h3>📥 1. Оберіть чати</h3>
-            {chat_checks}
-          </div>
-          <div>
-            <h3>🖼 2. Оберіть пости</h3>
-            {post_checks}
-          </div>
-        </div>
-        <p><button class="btn btn-green" type="submit">💾 Зберегти правило розкладу</button></p>
-      </form>
-    </div>
-
-    <div class="card">
-      <h2>📋 Активні розклади ({len(jobs)})</h2>
-      {"".join(job_rows) if job_rows else "<p>Розкладів поки немає.</p>"}
-    </div>
-    """
-    return layout_html("Розклад", body, active="schedule", uid=uid)
+    push_command("sync_chats", owner_user_id=uid)
+    return RedirectResponse("/?msg=Запит+на+оновлення+назв+відправлено", status_code=303)
 
 
-@app.post("/schedule/add")
-async def schedule_add(
+@app.post("/send_or_schedule")
+async def send_or_schedule(
     request: Request,
-    time_str: str = Form(...),
-    chats: List[str] = Form([]),
+    mode: str = Form(...),
+    time_str: str = Form("10:00"),
     posts: List[str] = Form([]),
+    chats: List[str] = Form([]),
 ):
     uid = parse_cookie_user(request)
     if uid is None:
         return RedirectResponse("/login", status_code=303)
-    if not chats or not posts:
-        return RedirectResponse("/schedule?msg=Оберіть+хоча+б+один+чат+і+один+пост", status_code=303)
+    if not posts or not chats:
+        return RedirectResponse("/?msg=Обери+хоча+б+одну+картинку+і+один+чат", status_code=303)
+
+    if mode == "now":
+        push_command("send_custom", owner_user_id=uid, extra={"chats": chats, "posts": posts})
+        return RedirectResponse("/?msg=Відправку+запущено", status_code=303)
 
     jobs = load_json(SCHEDULE_FILE, [])
     jobs.append({
@@ -620,19 +528,7 @@ async def schedule_add(
         "enabled": True,
     })
     save_json(SCHEDULE_FILE, jobs)
-    return RedirectResponse("/schedule?msg=Правило+збережено", status_code=303)
-
-
-@app.post("/schedule/toggle")
-async def schedule_toggle(request: Request, idx: int = Form(...)):
-    uid = parse_cookie_user(request)
-    if uid is None:
-        return RedirectResponse("/login", status_code=303)
-    jobs = load_json(SCHEDULE_FILE, [])
-    if 0 <= idx < len(jobs):
-        jobs[idx]["enabled"] = not jobs[idx].get("enabled", True)
-        save_json(SCHEDULE_FILE, jobs)
-    return RedirectResponse("/schedule", status_code=303)
+    return RedirectResponse("/?msg=Додано+в+розклад", status_code=303)
 
 
 @app.post("/schedule/delete")
@@ -644,145 +540,4 @@ async def schedule_delete(request: Request, idx: int = Form(...)):
     if 0 <= idx < len(jobs):
         jobs.pop(idx)
         save_json(SCHEDULE_FILE, jobs)
-    return RedirectResponse("/schedule?msg=Видалено", status_code=303)
-
-
-@app.get("/chats", response_class=HTMLResponse)
-async def chats_page(request: Request, msg: str = ""):
-    uid = parse_cookie_user(request)
-    if uid is None:
-        return RedirectResponse("/login", status_code=303)
-
-    chats = load_json(CHATS_FILE, [])
-    notice = f'<div class="card" style="border-color:#10b981;">✅ {esc(msg)}</div>' if msg else ""
-
-    rows = []
-    for c in chats:
-        ckey = str(c)
-        cname = get_chat_name(c)
-        rows.append(f"""
-        <div class="card" style="background:#0f172a;margin-bottom:10px;">
-          <div class="row" style="justify-content:space-between;">
-            <div>
-              <strong>💬 {esc(cname)}</strong><br>
-              <code>{esc(ckey)}</code>
-            </div>
-            <form method="post" action="/chats/label" class="row">
-              <input type="hidden" name="chat_key" value="{esc(ckey)}">
-              <input type="text" name="label" value="{esc(cname)}" placeholder="Назва / помітка" style="width:220px;" required>
-              <button class="btn" type="submit">✏️ Зберегти</button>
-            </form>
-          </div>
-        </div>
-        """)
-
-    body = f"""
-    {notice}
-    <div class="card">
-      <div class="row" style="justify-content:space-between;margin-bottom:14px;">
-        <h2 style="margin:0;">💬 Чати для розсилки ({len(chats)})</h2>
-        <form method="post" action="/chats/sync">
-          <button class="btn btn-green" type="submit">🔄 Підтягнути назви з Telegram</button>
-        </form>
-      </div>
-      <form method="post" action="/chats/add" class="row" style="margin-bottom:16px;">
-        <input type="text" name="new_chat" placeholder="ID чату (напр. -100...) або @username" style="max-width:320px;" required>
-        <button class="btn" type="submit">➕ Додати чат</button>
-      </form>
-      {"".join(rows) if rows else "<p>Список чатів порожній.</p>"}
-    </div>
-    """
-    return layout_html("Чати", body, active="chats", uid=uid)
-
-
-@app.post("/chats/sync")
-async def chats_sync(request: Request):
-    uid = parse_cookie_user(request)
-    if uid is None:
-        return RedirectResponse("/login", status_code=303)
-    push_command("sync_chats", owner_user_id=uid)
-    return RedirectResponse("/chats?msg=Запит+на+оновлення+назв+відправлено", status_code=303)
-
-
-@app.post("/chats/label")
-async def chats_label(request: Request, chat_key: str = Form(...), label: str = Form(...)):
-    uid = parse_cookie_user(request)
-    if uid is None:
-        return RedirectResponse("/login", status_code=303)
-    labels = load_json(LABELS_FILE, {})
-    if not isinstance(labels, dict):
-        labels = {}
-    labels[chat_key] = {"title": label.strip(), "manual": True}
-    save_json(LABELS_FILE, labels)
-    return RedirectResponse("/chats?msg=Помітку+збережено", status_code=303)
-
-
-@app.post("/chats/add")
-async def chats_add(request: Request, new_chat: str = Form(...)):
-    uid = parse_cookie_user(request)
-    if uid is None:
-        return RedirectResponse("/login", status_code=303)
-    chats = load_json(CHATS_FILE, [])
-    val = new_chat.strip()
-    parsed = int(val) if val.lstrip("-").isdigit() else val
-    if parsed not in chats:
-        chats.append(parsed)
-        save_json(CHATS_FILE, chats)
-    return RedirectResponse("/chats?msg=Чат+додано", status_code=303)
-
-
-@app.get("/report", response_class=HTMLResponse)
-async def report_page(request: Request, msg: str = ""):
-    uid = parse_cookie_user(request)
-    if uid is None:
-        return RedirectResponse("/login", status_code=303)
-
-    today = datetime.now().strftime("%Y-%m-%d")
-    history = load_json(HISTORY_FILE, [])
-    posts = load_catalog(uid)
-    jobs = load_json(SCHEDULE_FILE, [])
-    res = load_json(RESULT_FILE, {})
-
-    today_runs = [h for h in history if h.get("date") == today]
-    my_today_ok = sum(h.get("ok", 0) for h in today_runs if h.get("owner_user_id") == uid)
-    all_today_ok = sum(h.get("ok", 0) for h in today_runs)
-    all_today_fail = sum(h.get("fail", 0) for h in today_runs)
-    my_total_ok = sum(h.get("ok", 0) for h in history if h.get("owner_user_id") == uid)
-
-    notice = f'<div class="card" style="border-color:#10b981;">✅ {esc(msg)}</div>' if msg else ""
-    last_bot_msg = res.get("message", "Даних останнього звіту ще немає.")
-
-    body = f"""
-    {notice}
-    <div class="card">
-      <h2>👤 Мій профіль і статистика за сьогодні ({today})</h2>
-      <div class="stat-grid">
-        <div class="stat-box"><div style="color:#94a3b8;">Мої відправки сьогодні</div><div class="stat-num">{my_today_ok}</div></div>
-        <div class="stat-box"><div style="color:#94a3b8;">Всього по системі сьогодні</div><div class="stat-num">{all_today_ok}</div></div>
-        <div class="stat-box"><div style="color:#94a3b8;">Помилок сьогодні</div><div class="stat-num">{all_today_fail}</div></div>
-        <div class="stat-box"><div style="color:#94a3b8;">Постів у моїй базі</div><div class="stat-num">{len(posts)}</div></div>
-        <div class="stat-box"><div style="color:#94a3b8;">Моїх відправок за весь час</div><div class="stat-num">{my_total_ok}</div></div>
-        <div class="stat-box"><div style="color:#94a3b8;">Правил у розкладі</div><div class="stat-num">{len(jobs)}</div></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="row" style="justify-content:space-between;margin-bottom:12px;">
-        <h2 style="margin:0;">📊 Звіт по реакціях / переглядах</h2>
-        <form method="post" action="/report/refresh">
-          <button class="btn" type="submit">🔄 Оновити звіт з Telegram</button>
-        </form>
-      </div>
-      <div class="card" style="background:#0f172a;">{last_bot_msg}</div>
-    </div>
-    """
-    return layout_html("Звіт і Профіль", body, active="report", uid=uid)
-
-
-@app.post("/report/refresh")
-async def report_refresh(request: Request):
-    uid = parse_cookie_user(request)
-    if uid is None:
-        return RedirectResponse("/login", status_code=303)
-    push_command("report", owner_user_id=uid)
-    return RedirectResponse("/report?msg=Запит+на+оновлення+звіту+відправлено.+Оновіть+сторінку+через+3-5+секунд", status_code=303)
+    return RedirectResponse("/?msg=Розклад+видалено", status_code=303)
